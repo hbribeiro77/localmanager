@@ -1,0 +1,27 @@
+# Copie para local-apps-manifest.yaml e ajuste caminhos no seu PC.
+# cwd pode ser absoluto (recomendado) ou relativo ao arquivo de manifesto.
+
+apps:
+  - id: exemplo_next
+    name: Exemplo Next.js
+    cwd: "D:/claude/defensoria/smarttask"
+    start_command: "npm run dev"
+    check_url: "http://127.0.0.1:3000"
+    start_timeout_seconds: 90
+    # Opcional: iniciar automaticamente no boot do Localmanager
+    # auto_start_on_localmanager_boot: true
+    # Opcional: ordem de inicialização (menor inicia primeiro)
+    # auto_start_order: 10
+
+  - id: exemplo_python
+    name: Exemplo API Python
+    cwd: "D:/claude/defensoria/apifake"
+    start_command: "python -m uvicorn main:app --reload --host 127.0.0.1 --port 8010"
+    check_url: "http://127.0.0.1:8010/"
+    start_timeout_seconds: 45
+    env:
+      PYTHONUTF8: "1"
+    # Opcional: GET só para Ping / Verificar todos / Iniciar (omitir = mesma que check_url)
+    # health_check_url: "http://127.0.0.1:8010/docs"
+    # Opcional: arquivo relativo ao cwd (omitir = "<id>.code-workspace")
+    # code_workspace_relative_path: "apifake.code-workspace"
