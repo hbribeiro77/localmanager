@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { mensagemErroFetchApi } from "./api_fetch_helper_mensagens_rede_pt_br";
 import {
@@ -19,6 +19,10 @@ type ProcessState =
   | "error";
 
 type HealthState = "unknown" | "online" | "offline" | "checking";
+type LocalmanagerShutdownUiState =
+  | "idle"
+  | "stopping"
+  | "offline_pending_recheck";
 
 type AppRow = {
   id: string;
@@ -67,6 +71,28 @@ const ID_PAINEL_LOCALMANAGER = "localmanager";
 
 type MessageDto = { ok: boolean; message: string };
 
+async function copyPlainTextToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 function healthBadge(health: HealthState): { label: string; cls: string } {
   switch (health) {
     case "online":
@@ -95,6 +121,70 @@ export function App() {
   const [verifyAllOnStartupPref, setVerifyAllOnStartupPref] = useState(
     readVerifyAllProjectsOnDashboardStartup,
   );
+  const [cwdCopiedForId, setCwdCopiedForId] = useState<string | null>(null);
+  const [copyPathToastMessage, setCopyPathToastMessage] = useState<string | null>(
+    null,
+  );
+  const copyPathToastHideTimerRef = useRef<number | null>(null);
+  const [localmanagerShutdownUiState, setLocalmanagerShutdownUiState] =
+    useState<LocalmanagerShutdownUiState>("idle");
+  const localmanagerStopToOfflineTimerRef = useRef<number | null>(null);
+  const localmanagerRecheckOnlineTimerRef = useRef<number | null>(null);
+
+  const clearLocalmanagerShutdownUiTimers = useCallback(() => {
+    if (localmanagerStopToOfflineTimerRef.current != null) {
+      window.clearTimeout(localmanagerStopToOfflineTimerRef.current);
+      localmanagerStopToOfflineTimerRef.current = null;
+    }
+    if (localmanagerRecheckOnlineTimerRef.current != null) {
+      window.clearTimeout(localmanagerRecheckOnlineTimerRef.current);
+      localmanagerRecheckOnlineTimerRef.current = null;
+    }
+  }, []);
+
+  const startLocalmanagerShutdownUiFlow = useCallback(() => {
+    clearLocalmanagerShutdownUiTimers();
+    setLocalmanagerShutdownUiState("stopping");
+    localmanagerStopToOfflineTimerRef.current = window.setTimeout(() => {
+      setLocalmanagerShutdownUiState("offline_pending_recheck");
+      localmanagerStopToOfflineTimerRef.current = null;
+    }, 1500);
+    localmanagerRecheckOnlineTimerRef.current = window.setTimeout(async () => {
+      try {
+        await fetchJson<{ status: string }>("/api/health");
+        setLocalmanagerShutdownUiState("idle");
+        setError(null);
+      } catch {
+        setLocalmanagerShutdownUiState("offline_pending_recheck");
+      } finally {
+        localmanagerRecheckOnlineTimerRef.current = null;
+      }
+    }, 10000);
+  }, [clearLocalmanagerShutdownUiTimers]);
+
+  const copiarCaminhoPastaParaAreaDeTransferencia = useCallback(
+    async (appId: string, cwd: string) => {
+      const ok = await copyPlainTextToClipboard(cwd);
+      if (!ok) {
+        setError("Não foi possível copiar o caminho (permissão do navegador ou clipboard indisponível).");
+        return;
+      }
+      setError(null);
+      setCwdCopiedForId(appId);
+      window.setTimeout(() => {
+        setCwdCopiedForId((cur) => (cur === appId ? null : cur));
+      }, 2000);
+      setCopyPathToastMessage("Caminho da pasta copiado para a área de transferência.");
+      if (copyPathToastHideTimerRef.current != null) {
+        window.clearTimeout(copyPathToastHideTimerRef.current);
+      }
+      copyPathToastHideTimerRef.current = window.setTimeout(() => {
+        setCopyPathToastMessage(null);
+        copyPathToastHideTimerRef.current = null;
+      }, 2600);
+    },
+    [],
+  );
 
   /** Lista rápida (GET /api/apps), usada no polling — sem overlay para não piscar a UI. */
   const load = useCallback(async () => {
@@ -102,9 +192,12 @@ export function App() {
       const data = await fetchJson<AppRow[]>("/api/apps");
       setRows(data);
     } catch (e) {
+      if (localmanagerShutdownUiState !== "idle") {
+        return;
+      }
       setError(mensagemErroFetchApi(e));
     }
-  }, []);
+  }, [localmanagerShutdownUiState]);
 
   /** Ping HTTP em todos os projetos + Localmanager (mesmo fluxo do botão «Verificar todos»). */
   const loadRefreshAllHealth = useCallback(async () => {
@@ -144,6 +237,15 @@ export function App() {
     }, 12000);
     return () => window.clearInterval(id);
   }, [load]);
+
+  useEffect(() => {
+    return () => {
+      if (copyPathToastHideTimerRef.current != null) {
+        window.clearTimeout(copyPathToastHideTimerRef.current);
+      }
+      clearLocalmanagerShutdownUiTimers();
+    };
+  }, [clearLocalmanagerShutdownUiTimers]);
 
   const hasRows = useMemo(() => rows.length > 0, [rows]);
 
@@ -199,8 +301,16 @@ export function App() {
       ) {
         setError(String((data as MessageDto).message));
       }
+      if (appId === ID_PAINEL_LOCALMANAGER && path === `/${appId}/stop`) {
+        startLocalmanagerShutdownUiFlow();
+        return;
+      }
       await load();
     } catch (e) {
+      if (appId === ID_PAINEL_LOCALMANAGER && path === `/${appId}/stop`) {
+        setLocalmanagerShutdownUiState("idle");
+        clearLocalmanagerShutdownUiTimers();
+      }
       setError(mensagemErroFetchApi(e));
     } finally {
       setBusy((b) => {
@@ -230,6 +340,7 @@ export function App() {
         await fetchJson<MessageDto>("/api/apps/stop-all", {
           method: "POST",
         });
+        startLocalmanagerShutdownUiFlow();
         try {
           await load();
         } catch {
@@ -244,7 +355,7 @@ export function App() {
           return n;
         });
       }
-    }, [load]);
+    }, [load, startLocalmanagerShutdownUiFlow]);
 
   const AUTO_START_TOGGLE_BUSY_PREFIX = "__toggle_auto_start__:";
   const AUTO_START_ORDER_BUSY_PREFIX = "__set_auto_start_order__:";
@@ -431,7 +542,14 @@ export function App() {
           </thead>
           <tbody>
             {sortedRows.map((r) => {
-              const hb = healthBadge(r.health);
+              const hb =
+                r.id === ID_PAINEL_LOCALMANAGER &&
+                localmanagerShutdownUiState === "stopping"
+                  ? { label: "Desligando…", cls: "badge badge-warn" }
+                  : r.id === ID_PAINEL_LOCALMANAGER &&
+                      localmanagerShutdownUiState === "offline_pending_recheck"
+                    ? { label: "Offline", cls: "badge badge-bad" }
+                    : healthBadge(r.health);
               const bStart = busy[`${r.id}:/${r.id}/start`];
               const bStop = busy[`${r.id}:/${r.id}/stop`];
               const bRef = busy[`${r.id}:/${r.id}/refresh-health`];
@@ -588,8 +706,61 @@ export function App() {
                       <span className="muted">—</span>
                     )}
                   </td>
-                  <td className="mono small">{r.cwd}</td>
-                  <td className="mono small">{r.start_command}</td>
+                  <td className="mono small cwd-cell">
+                    <div className="cwd-row">
+                      <button
+                        type="button"
+                        className={`cwd-path${cwdCopiedForId === r.id ? " is-copied" : ""}`}
+                        aria-label={`Copiar caminho da pasta: ${r.cwd}`}
+                        title={
+                          cwdCopiedForId === r.id
+                            ? "Copiado"
+                            : "Clique para copiar o caminho completo"
+                        }
+                        onClick={() =>
+                          void copiarCaminhoPastaParaAreaDeTransferencia(
+                            r.id,
+                            r.cwd,
+                          )
+                        }
+                      >
+                        {r.cwd}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-copy-cwd${cwdCopiedForId === r.id ? " is-copied" : ""}`}
+                        aria-label="Copiar caminho da pasta do projeto"
+                        title={
+                          cwdCopiedForId === r.id
+                            ? "Copiado para a área de transferência"
+                            : "Copiar caminho da pasta"
+                        }
+                        onClick={() =>
+                          void copiarCaminhoPastaParaAreaDeTransferencia(
+                            r.id,
+                            r.cwd,
+                          )
+                        }
+                      >
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden
+                        >
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                      </button>
+                    </div>
+                  </td>
+                  <td className="mono small command-cell">{r.start_command}</td>
                   <td className="td-actions">
                     <div className="actions">
                       <button
@@ -684,7 +855,11 @@ export function App() {
                         Cursor
                       </button>
                       <a
-                        className="linkbtn"
+                        className={
+                          r.health === "online"
+                            ? "linkbtn linkbtn-open-url-online"
+                            : "linkbtn"
+                        }
                         href={r.check_url}
                         target="_blank"
                         rel="noreferrer"
@@ -732,6 +907,20 @@ export function App() {
         setGlobalError={setError}
       />
 
+      {busyStopAllApps && localmanagerShutdownUiState === "idle" && (
+        <div
+          className="loading-overlay-dashboard-fullscreen"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        >
+          <div className="loading-spinner-dashboard" aria-hidden />
+          <p className="loading-overlay-dashboard-text">
+            Parando todos os projetos…
+          </p>
+        </div>
+      )}
+
       {loading && (
         <div
           className="loading-overlay-dashboard-fullscreen"
@@ -743,6 +932,16 @@ export function App() {
           <p className="loading-overlay-dashboard-text">
             Carregando projetos…
           </p>
+        </div>
+      )}
+
+      {copyPathToastMessage != null && (
+        <div
+          className="toast-dashboard-copy-path"
+          role="status"
+          aria-live="polite"
+        >
+          {copyPathToastMessage}
         </div>
       )}
     </div>

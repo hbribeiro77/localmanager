@@ -115,6 +115,30 @@ def create_fastapi_application(
         if err:
             st.last_error = err
 
+    async def wait_until_app_not_online_after_stop(
+        app_id: str,
+        timeout_seconds: float = 12.0,
+        probe_interval_seconds: float = 0.7,
+    ) -> bool:
+        """
+        Aguarda o health deixar de ser ONLINE depois do stop.
+
+        Retorna True quando saiu de online dentro do timeout, False caso contrário.
+        """
+        st = registry.get_state(app_id)
+        if st is None:
+            return True
+        deadline = asyncio.get_event_loop().time() + timeout_seconds
+        while asyncio.get_event_loop().time() < deadline:
+            await refresh_one_health(app_id)
+            st_cur = registry.get_state(app_id)
+            if st_cur is None:
+                return True
+            if st_cur.health != HealthStatusEnum.ONLINE:
+                return True
+            await asyncio.sleep(probe_interval_seconds)
+        return False
+
     async def start_one_app_and_wait_until_online_if_possible(
         app_id: str,
     ) -> MessageResponseDto:
@@ -410,16 +434,30 @@ def create_fastapi_application(
         Localmanager (via os._exit após atraso curto). Declarado antes de /{app_id}/stop
         para não capturar app_id = 'stop-all'.
         """
+        still_online_after_timeout: list[str] = []
         for s in registry.get_all_states():
             st = registry.get_state(s.id)
             if st is None:
                 continue
             await process_manager.stop_app(st)
-            await refresh_one_health(s.id)
+            ok_offline = await wait_until_app_not_online_after_stop(s.id)
+            if not ok_offline:
+                still_online_after_timeout.append(s.id)
         schedule_delayed_os_exit_for_localmanager_shutdown()
+        if still_online_after_timeout:
+            logger.warning(
+                "stop-all: apps ainda online antes do shutdown do painel: %s",
+                still_online_after_timeout,
+            )
         return MessageResponseDto(
             ok=True,
-            message="Todos os apps do manifesto foram parados; o Localmanager encerra em instantes.",
+            message=(
+                "Parada em lote concluída; aguardamos cada app sair de online antes de "
+                "encerrar o painel. Localmanager encerra em instantes."
+            ),
+            detail={
+                "still_online_after_timeout": still_online_after_timeout,
+            },
         )
 
     @app.post("/api/apps/{app_id}/stop", response_model=MessageResponseDto)

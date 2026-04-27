@@ -15,6 +15,53 @@ body {
   padding: 24px;
 }
 
+.toast-dashboard-copy-path {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  z-index: 6100;
+  max-width: min(22rem, calc(100vw - 32px));
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid #3d5c4a;
+  background: #1b2e22;
+  color: #c3f7d5;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  will-change: transform, opacity;
+  animation: toast-dashboard-slide-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes toast-dashboard-slide-in {
+  from {
+    opacity: 0;
+    transform: translate3d(calc(100% + 32px), 0, 0) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toast-dashboard-fade-in-reduce {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-dashboard-copy-path {
+    animation: toast-dashboard-fade-in-reduce 0.2s ease both;
+    will-change: auto;
+  }
+}
+
 .loading-overlay-dashboard-fullscreen {
   position: fixed;
   inset: 0;
@@ -120,6 +167,18 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.linkbtn-open-url-online {
+  border-color: #3d5c4a;
+  background: #1b2e22;
+  color: #c3f7d5;
+}
+
+.linkbtn-open-url-online:hover {
+  border-color: #5f8a6f;
+  background: #24402f;
+  color: #e7fff0;
+}
+
 .alert {
   background: #3a1f24;
   border: 1px solid #8b3a42;
@@ -136,6 +195,7 @@ button:disabled {
 }
 
 .table-wrap {
+  /* Barra horizontal só quando a tabela ultrapassa o viewport */
   overflow-x: auto;
   margin-top: 16px;
 }
@@ -157,6 +217,14 @@ button:disabled {
 .grid th {
   color: #bdc1c6;
   font-weight: 600;
+}
+
+.grid tbody tr {
+  transition: background-color 0.16s ease;
+}
+
+.grid tbody tr:hover {
+  background: rgba(138, 180, 248, 0.08);
 }
 
 .name {
@@ -209,15 +277,16 @@ button.name-edit-trigger:focus-visible {
 }
 
 .td-actions {
-  min-width: 46rem;
+  min-width: 0;
   vertical-align: middle;
 }
 
 .actions {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 34rem;
 }
 
 .actions button,
@@ -339,7 +408,9 @@ button.name-edit-trigger:focus-visible {
 }
 
 .pid-cell {
-  min-width: 7rem;
+  min-width: 4.25rem;
+  max-width: 6.5rem;
+  width: 1%;
 }
 
 .port-cell {
@@ -384,6 +455,111 @@ button.name-edit-trigger:focus-visible {
   border: 1px solid #3c4043;
   background: #0f1115;
   color: #e8eaed;
+}
+
+.cwd-cell {
+  box-sizing: border-box;
+  width: 10rem;
+  max-width: 10rem;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cwd-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+
+button.cwd-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: copy;
+  overflow: hidden;
+  word-break: break-all;
+  white-space: normal;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  max-height: 5.5em;
+  display: -webkit-box;
+  line-clamp: 4;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.cwd-path:hover {
+  color: #aecbfa;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+button.cwd-path:focus-visible {
+  outline: 2px solid #8ab4f8;
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+button.cwd-path.is-copied {
+  color: #81c995;
+  text-decoration: none;
+}
+
+button.cwd-path.is-copied:hover {
+  color: #9ee0ad;
+  text-decoration: none;
+}
+
+.command-cell {
+  box-sizing: border-box;
+  width: 10rem;
+  max-width: 10rem;
+  min-width: 0;
+  overflow: hidden;
+  vertical-align: top;
+  word-break: break-all;
+  white-space: normal;
+  line-height: 1.35;
+  max-height: 5.5em;
+  display: -webkit-box;
+  line-clamp: 4;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+.btn-copy-cwd {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid #3c4043;
+  background: #1a1d23;
+  color: #bdc1c6;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.btn-copy-cwd:hover:not(:disabled) {
+  color: #e8eaed;
+  border-color: #5f6368;
+}
+
+.btn-copy-cwd.is-copied {
+  color: #81c995;
+  border-color: #3d5c4a;
 }
 
 .pid-listeners {
