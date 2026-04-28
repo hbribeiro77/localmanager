@@ -108,6 +108,18 @@ body {
   font-size: 1.75rem;
 }
 
+.header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.header-title-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
 .subtitle {
   margin: 0 0 16px;
   color: #9aa0a6;
@@ -217,6 +229,43 @@ button:disabled {
 .grid th {
   color: #bdc1c6;
   font-weight: 600;
+}
+
+.grid th.th-sort-cell {
+  padding: 0;
+  vertical-align: bottom;
+}
+
+button.th-sort {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+  margin: 0;
+  padding: 10px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.th-sort:hover {
+  background: rgba(138, 180, 248, 0.1);
+}
+
+button.th-sort:focus-visible {
+  outline: 2px solid #8ab4f8;
+  outline-offset: 2px;
+}
+
+.th-sort-mark {
+  flex-shrink: 0;
+  opacity: 0.85;
+  font-size: 0.72em;
 }
 
 .grid tbody tr {
@@ -605,6 +654,32 @@ button.btn-secondary:disabled {
   border-radius: 14px;
   background: #14171c;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+}
+
+.modal-dialog-confirm {
+  width: min(440px, 100%);
+}
+
+.modal-confirm-body {
+  margin: 0 18px 0;
+  padding: 8px 0 4px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: #bdc1c6;
+}
+
+.modal-confirm-body p {
+  margin: 0 0 12px;
+}
+
+.modal-confirm-body p:last-child {
+  margin-bottom: 0;
+}
+
+.modal-confirm-actions {
+  margin: 0;
+  padding: 16px 18px 18px;
+  justify-content: flex-end;
 }
 
 .modal-header {

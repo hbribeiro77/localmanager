@@ -10,6 +10,7 @@ import {
   fetchManifestOverviewFromApi,
   type ManifestAppEntry,
 } from "./manifest_app_modal_adicionar_editar_projeto_browser";
+import { LocalmanagerDashboardModalConfirmacaoAcaoCancelarEscuroBrowser } from "./localmanager_dashboard_modal_confirmacao_acao_cancelar_escuro_browser";
 
 type ProcessState =
   | "stopped"
@@ -106,6 +107,68 @@ function healthBadge(health: HealthState): { label: string; cls: string } {
   }
 }
 
+/** Ordem estável para ordenação manual da coluna Status HTTP (online primeiro em ordem ascendente). */
+function healthSortRank(h: HealthState): number {
+  switch (h) {
+    case "online":
+      return 0;
+    case "checking":
+      return 1;
+    case "offline":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+/** Ordem de lifecycle do processo para ordenação manual da coluna Processo. */
+function processStateSortRank(p: ProcessState): number {
+  switch (p) {
+    case "stopped":
+      return 0;
+    case "starting":
+      return 1;
+    case "running":
+      return 2;
+    case "stopping":
+      return 3;
+    case "error":
+      return 4;
+    default:
+      return 99;
+  }
+}
+
+/** Compara portas TCP; sem porta fica por último em ascendente. */
+function comparePorts(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  asc: boolean,
+): number {
+  const aNull = a == null;
+  const bNull = b == null;
+  if (aNull && bNull) return 0;
+  if (aNull) return asc ? 1 : -1;
+  if (bNull) return asc ? -1 : 1;
+  const n = a - b;
+  return asc ? n : -n;
+}
+
+type TableSortColumn = "nome" | "status_http" | "processo" | "porta";
+
+type TableSortState = {
+  column: TableSortColumn | null;
+  dir: "asc" | "desc";
+};
+
+function ariaSortForColumn(
+  active: TableSortColumn | null,
+  col: TableSortColumn,
+  dir: "asc" | "desc",
+): "ascending" | "descending" | undefined {
+  return active === col ? (dir === "asc" ? "ascending" : "descending") : undefined;
+}
+
 export function App() {
   const [rows, setRows] = useState<AppRow[]>([]);
   /** Overlay: carga inicial (refresh-all) e «Verificar todos». Não usar no polling de 12 s. */
@@ -130,6 +193,11 @@ export function App() {
     useState<LocalmanagerShutdownUiState>("idle");
   const localmanagerStopToOfflineTimerRef = useRef<number | null>(null);
   const localmanagerRecheckOnlineTimerRef = useRef<number | null>(null);
+  const [pararTodosConfirmOpen, setPararTodosConfirmOpen] = useState(false);
+  const [killPortConfirm, setKillPortConfirm] = useState<{
+    appId: string;
+    listenerPids: number[];
+  } | null>(null);
 
   const clearLocalmanagerShutdownUiTimers = useCallback(() => {
     if (localmanagerStopToOfflineTimerRef.current != null) {
@@ -249,18 +317,51 @@ export function App() {
 
   const hasRows = useMemo(() => rows.length > 0, [rows]);
 
-  const sortedRows = useMemo(() => {
+  const [tableSort, setTableSort] = useState<TableSortState>({
+    column: null,
+    dir: "asc",
+  });
+
+  const handleTableSortClick = useCallback((col: TableSortColumn) => {
+    setTableSort((prev) => {
+      if (prev.column !== col) {
+        return { column: col, dir: "asc" };
+      }
+      if (prev.dir === "asc") {
+        return { column: col, dir: "desc" };
+      }
+      return { column: null, dir: "asc" };
+    });
+  }, []);
+
+  const displayedRows = useMemo(() => {
     const lm = rows.find((r) => r.id === ID_PAINEL_LOCALMANAGER);
-    const outros = rows
-      .filter((r) => r.id !== ID_PAINEL_LOCALMANAGER)
-      .sort((a, b) => {
-        const aOn = a.health === "online" ? 0 : 1;
-        const bOn = b.health === "online" ? 0 : 1;
-        if (aOn !== bOn) return aOn - bOn;
+    const outros = rows.filter((r) => r.id !== ID_PAINEL_LOCALMANAGER);
+    const col = tableSort.column;
+    const asc = tableSort.dir === "asc";
+    let ordered = outros;
+    if (col) {
+      ordered = [...outros].sort((a, b) => {
+        let cmp = 0;
+        if (col === "nome") {
+          cmp = a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" });
+        } else if (col === "status_http") {
+          cmp = healthSortRank(a.health) - healthSortRank(b.health);
+        } else if (col === "processo") {
+          cmp =
+            processStateSortRank(a.process_state) -
+            processStateSortRank(b.process_state);
+        } else {
+          cmp = comparePorts(a.check_url_tcp_port, b.check_url_tcp_port, asc);
+        }
+        if (cmp !== 0) {
+          return col === "porta" ? cmp : asc ? cmp : -cmp;
+        }
         return a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" });
       });
-    return lm ? [lm, ...outros] : outros;
-  }, [rows]);
+    }
+    return lm ? [lm, ...ordered] : ordered;
+  }, [rows, tableSort.column, tableSort.dir]);
 
   /** Ping (refresh-health): usa o JSON da resposta para atualizar a linha (HTTP + arquivo .code-workspace). */
   const pingRefreshHealthForRow = useCallback(async (appId: string) => {
@@ -324,38 +425,30 @@ export function App() {
   const STOP_ALL_APPS_BUSY_KEY = "__stop_all_managed_apps_then_localmanager__";
   const busyStopAllApps = !!busy[STOP_ALL_APPS_BUSY_KEY];
 
-  const pararTodosProjetosPorUltimoLocalmanager =
-    useCallback(async () => {
-      if (
-        !window.confirm(
-          "Parar todos os projetos do manifesto (na ordem em que estão carregados) e, por último, encerrar este Localmanager?\n\n" +
-            "A interface vai perder a conexão em instantes.",
-        )
-      ) {
-        return;
-      }
-      setBusy((b) => ({ ...b, [STOP_ALL_APPS_BUSY_KEY]: true }));
-      setError(null);
+  const pararTodosProjetosPorUltimoLocalmanager = useCallback(async () => {
+    setPararTodosConfirmOpen(false);
+    setBusy((b) => ({ ...b, [STOP_ALL_APPS_BUSY_KEY]: true }));
+    setError(null);
+    try {
+      await fetchJson<MessageDto>("/api/apps/stop-all", {
+        method: "POST",
+      });
+      startLocalmanagerShutdownUiFlow();
       try {
-        await fetchJson<MessageDto>("/api/apps/stop-all", {
-          method: "POST",
-        });
-        startLocalmanagerShutdownUiFlow();
-        try {
-          await load();
-        } catch {
-          /* servidor pode já ter encerrado antes do GET */
-        }
-      } catch (e) {
-        setError(mensagemErroFetchApi(e));
-      } finally {
-        setBusy((b) => {
-          const n = { ...b };
-          delete n[STOP_ALL_APPS_BUSY_KEY];
-          return n;
-        });
+        await load();
+      } catch {
+        /* servidor pode já ter encerrado antes do GET */
       }
-    }, [load, startLocalmanagerShutdownUiFlow]);
+    } catch (e) {
+      setError(mensagemErroFetchApi(e));
+    } finally {
+      setBusy((b) => {
+        const n = { ...b };
+        delete n[STOP_ALL_APPS_BUSY_KEY];
+        return n;
+      });
+    }
+  }, [load, startLocalmanagerShutdownUiFlow]);
 
   const AUTO_START_TOGGLE_BUSY_PREFIX = "__toggle_auto_start__:";
   const AUTO_START_ORDER_BUSY_PREFIX = "__set_auto_start_order__:";
@@ -468,7 +561,15 @@ export function App() {
   return (
     <div className="page">
       <header className="header">
-        <h1>Localmanager</h1>
+        <h1 className="header-title">
+          <img
+            src="/api/favicon.ico"
+            alt=""
+            className="header-title-logo"
+            aria-hidden
+          />
+          <span>LocalManager</span>
+        </h1>
         <p className="subtitle">
           Inicie apps locais (Python, Next, …) e veja o status via HTTP.
         </p>
@@ -486,7 +587,7 @@ export function App() {
             className="btn-danger"
             disabled={loading || busyStopAllApps}
             title="Encerra cada app do manifesto; o painel Localmanager é o último a encerrar (processo deste servidor)"
-            onClick={() => void pararTodosProjetosPorUltimoLocalmanager()}
+            onClick={() => setPararTodosConfirmOpen(true)}
           >
             Parar todos
           </button>
@@ -529,19 +630,115 @@ export function App() {
         <table className="grid">
           <thead>
             <tr>
-              <th>Nome</th>
-              <th>Status HTTP</th>
-              <th>Processo</th>
-              <th>PID</th>
-              <th>Porta</th>
-              <th>CPU / RAM</th>
-              <th>Pasta</th>
-              <th>Comando</th>
-              <th>Ações</th>
+              <th
+                scope="col"
+                className="th-sort-cell"
+                aria-sort={ariaSortForColumn(
+                  tableSort.column,
+                  "nome",
+                  tableSort.dir,
+                )}
+              >
+                <button
+                  type="button"
+                  className="th-sort"
+                  title="Ordenar por nome: ascendente → descendente → ordem do manifesto"
+                  onClick={() => handleTableSortClick("nome")}
+                >
+                  Nome
+                  <span className="th-sort-mark" aria-hidden>
+                    {tableSort.column === "nome"
+                      ? tableSort.dir === "asc"
+                        ? " ▲"
+                        : " ▼"
+                      : ""}
+                  </span>
+                </button>
+              </th>
+              <th
+                scope="col"
+                className="th-sort-cell"
+                aria-sort={ariaSortForColumn(
+                  tableSort.column,
+                  "status_http",
+                  tableSort.dir,
+                )}
+              >
+                <button
+                  type="button"
+                  className="th-sort"
+                  title="Ordenar por status HTTP: ascendente → descendente → ordem do manifesto"
+                  onClick={() => handleTableSortClick("status_http")}
+                >
+                  Status HTTP
+                  <span className="th-sort-mark" aria-hidden>
+                    {tableSort.column === "status_http"
+                      ? tableSort.dir === "asc"
+                        ? " ▲"
+                        : " ▼"
+                      : ""}
+                  </span>
+                </button>
+              </th>
+              <th
+                scope="col"
+                className="th-sort-cell"
+                aria-sort={ariaSortForColumn(
+                  tableSort.column,
+                  "processo",
+                  tableSort.dir,
+                )}
+              >
+                <button
+                  type="button"
+                  className="th-sort"
+                  title="Ordenar por estado do processo: ascendente → descendente → ordem do manifesto"
+                  onClick={() => handleTableSortClick("processo")}
+                >
+                  Processo
+                  <span className="th-sort-mark" aria-hidden>
+                    {tableSort.column === "processo"
+                      ? tableSort.dir === "asc"
+                        ? " ▲"
+                        : " ▼"
+                      : ""}
+                  </span>
+                </button>
+              </th>
+              <th scope="col">PID</th>
+              <th
+                scope="col"
+                className="th-sort-cell"
+                aria-sort={ariaSortForColumn(
+                  tableSort.column,
+                  "porta",
+                  tableSort.dir,
+                )}
+              >
+                <button
+                  type="button"
+                  className="th-sort"
+                  title="Ordenar por porta TCP: ascendente → descendente → ordem do manifesto"
+                  onClick={() => handleTableSortClick("porta")}
+                >
+                  Porta
+                  <span className="th-sort-mark" aria-hidden>
+                    {tableSort.column === "porta"
+                      ? tableSort.dir === "asc"
+                        ? " ▲"
+                        : " ▼"
+                      : ""}
+                  </span>
+                </button>
+              </th>
+              <th scope="col">CPU / RAM</th>
+              <th scope="col">Pasta</th>
+              <th scope="col">Comando</th>
+              <th scope="col">Ações</th>
             </tr>
           </thead>
           <tbody>
-            {sortedRows.map((r) => {
+            {displayedRows.map((r) => {
               const hb =
                 r.id === ID_PAINEL_LOCALMANAGER &&
                 localmanagerShutdownUiState === "stopping"
@@ -815,19 +1012,12 @@ export function App() {
                           className="btn-danger"
                           disabled={!!bKillPort}
                           title="Encerra processos em LISTENING na porta do check_url (quando não foi o Localmanager quem subiu)"
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `Encerrar PID(s) na porta (${listenerPids.join(", ")})? Isto mata o processo que está ouvindo na porta do manifesto.`,
-                              )
-                            ) {
-                              return;
-                            }
-                            void postAction(
-                              `/${r.id}/kill-port-listeners`,
-                              r.id,
-                            );
-                          }}
+                          onClick={() =>
+                            setKillPortConfirm({
+                              appId: r.id,
+                              listenerPids: listenerPids,
+                            })
+                          }
                         >
                           Encerrar na porta
                         </button>
@@ -880,10 +1070,10 @@ export function App() {
         </table>
       </div>
 
-      {sortedRows.some((r) => r.log_tail_lines?.length) && (
+      {displayedRows.some((r) => r.log_tail_lines?.length) && (
         <section className="logs-section">
           <h2>Últimas linhas de log (stdout/stderr)</h2>
-          {sortedRows.map((r) =>
+          {displayedRows.map((r) =>
             r.log_tail_lines?.length ? (
               <details key={`log-${r.id}`} className="log-block">
                 <summary>
@@ -897,6 +1087,48 @@ export function App() {
           )}
         </section>
       )}
+
+      <LocalmanagerDashboardModalConfirmacaoAcaoCancelarEscuroBrowser
+        open={pararTodosConfirmOpen}
+        title="Parar todos os projetos?"
+        confirmLabel="Parar todos"
+        confirmDisabled={busyStopAllApps}
+        onCancel={() => setPararTodosConfirmOpen(false)}
+        onConfirm={() => void pararTodosProjetosPorUltimoLocalmanager()}
+      >
+        <p>
+          Serão encerrados todos os projetos do manifesto, na ordem em que
+          estão carregados, e por último este Localmanager.
+        </p>
+        <p>A interface vai perder a conexão em instantes.</p>
+      </LocalmanagerDashboardModalConfirmacaoAcaoCancelarEscuroBrowser>
+
+      <LocalmanagerDashboardModalConfirmacaoAcaoCancelarEscuroBrowser
+        open={killPortConfirm != null}
+        title="Encerrar processo na porta?"
+        confirmLabel="Encerrar na porta"
+        confirmDisabled={
+          killPortConfirm != null &&
+          !!busy[
+            `${killPortConfirm.appId}:/${killPortConfirm.appId}/kill-port-listeners`
+          ]
+        }
+        onCancel={() => setKillPortConfirm(null)}
+        onConfirm={() => {
+          if (!killPortConfirm) return;
+          const id = killPortConfirm.appId;
+          setKillPortConfirm(null);
+          void postAction(`/${id}/kill-port-listeners`, id);
+        }}
+      >
+        <p>
+          Encerrar PID(s):{" "}
+          <span className="mono">
+            {killPortConfirm?.listenerPids.join(", ") ?? ""}
+          </span>
+          ? O processo em LISTENING na porta do manifesto será encerrado.
+        </p>
+      </LocalmanagerDashboardModalConfirmacaoAcaoCancelarEscuroBrowser>
 
       <ManifestAppModalAdicionarEditarProjetoBrowser
         open={manifestModalOpen}

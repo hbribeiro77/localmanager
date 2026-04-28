@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import Request
 
@@ -50,6 +50,7 @@ from backend_package.schedule_os_exit_delayed_for_panel_shutdown_windows_safe im
 from backend_package.settings_environment_variables_pydantic import LocalmanagerSettings
 from backend_package.synthetic_localmanager_panel_runtime_state_builder import (
     build_synthetic_localmanager_panel_runtime_state,
+    resolve_localmanager_repository_root_directory,
 )
 from backend_package.windows_process_manager_start_stop_logs import WindowsProcessManagerController
 from backend_package.yaml_manifest_loader_validates_unique_ids import ManifestLoadError
@@ -207,6 +208,13 @@ def create_fastapi_application(
     @app.get("/api/health")
     async def api_health_self() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/favicon.ico")
+    async def api_favicon_localmanager() -> FileResponse:
+        icon_path = resolve_localmanager_repository_root_directory() / "LocalManager.ico"
+        if not icon_path.is_file():
+            raise HTTPException(status_code=404, detail="Ícone não encontrado.")
+        return FileResponse(path=icon_path, media_type="image/x-icon")
 
     if static_dist_dir is None or not static_dist_dir.is_dir():
 
